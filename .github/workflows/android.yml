@@ -1,0 +1,78 @@
+name: Android / Termux
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  android-build:
+    name: Build & vet (android/arm64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Guard against os.Root.Chmod (fchmodat2)
+        run: |
+          matches="$(git grep -n -E '\.Chmod\([^,)]+,' -- '*.go' ':!*_test.go' | grep -v 'os\.Chmod(' || true)"
+          if [ -n "$matches" ]; then
+            echo "Found two-argument .Chmod(name, perm) calls outside os.Chmod." >&2
+            echo "Android's seccomp policy blocks fchmodat2 (used by os.Root.Chmod) with SIGSYS." >&2
+            echo "Call f.Chmod(perm) on the open *os.File before Close() instead:" >&2
+            echo "$matches" >&2
+            exit 1
+          fi
+
+      - name: Vet android/arm64
+        env:
+          CGO_ENABLED: "0"
+          GOOS: android
+          GOARCH: arm64
+        run: go vet ./cmd/entire/... ./cmd/git-remote-entire/...
+
+      - name: Build entire (android/arm64)
+        env:
+          CGO_ENABLED: "0"
+          GOOS: android
+          GOARCH: arm64
+        run: go build -o "$RUNNER_TEMP/entire" ./cmd/entire
+
+      - name: Build git-remote-entire (android/arm64)
+        env:
+          CGO_ENABLED: "0"
+          GOOS: android
+          GOARCH: arm64
+        run: go build -o "$RUNNER_TEMP/git-remote-entire" ./cmd/git-remote-entire
+
+  fchmod-tests:
+    name: Unit tests (fchmod call sites)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Test jsonutil (WriteFileAtomicIn)
+        run: go test -race -count=1 ./cmd/entire/cli/jsonutil
+
+      - name: Test strategy (copyHookFile)
+        run: go test -race -count=1 ./cmd/entire/cli/strategy -run '^(TestCopyHookFile_|TestInstallHooks_)'
+
+      - name: Test plugin fetch & worktree include copy
+        run: go test -race -count=1 ./cmd/entire/cli -run '^(TestWriteExecutableLimited_|TestCopyWorktreeIncludeFiles)'

@@ -737,15 +737,19 @@ func writeExecutableLimited(root *os.Root, destName string, r io.Reader, limit i
 		_ = tmp.Close()
 		return fmt.Errorf("write binary: %w", err)
 	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close binary: %w", err)
-	}
 	if n > limit {
+		_ = tmp.Close()
 		return fmt.Errorf("plugin binary exceeds the %d byte limit", limit)
 	}
 	// CreateTempIn makes 0600; the dispatcher needs it executable.
-	if err := root.Chmod(tmpName, 0o755); err != nil {
+	// Use tmp.Chmod (fchmod) rather than root.Chmod (fchmodat2), which
+	// Android's seccomp policy blocks with SIGSYS.
+	if err := tmp.Chmod(0o755); err != nil {
+		_ = tmp.Close()
 		return fmt.Errorf("set executable bit: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close binary: %w", err)
 	}
 	if err := root.Rename(tmpName, destName); err != nil {
 		return fmt.Errorf("place binary: %w", err)
