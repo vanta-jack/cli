@@ -227,9 +227,12 @@ func copyHookFile(root *os.Root, src, dst string) error {
 		return err //nolint:wrapcheck // callers check fs.ErrExist
 	}
 	werr := writeHookCopy(f, data)
-	cerr := f.Close()
 	// OpenFile applies the umask to perm; Chmod sets it exactly.
-	if err := errors.Join(werr, cerr, root.Chmod(dst, perm)); err != nil {
+	// Use f.Chmod (fchmod) rather than root.Chmod (fchmodat2), which
+	// Android's seccomp policy blocks with SIGSYS.
+	merr := f.Chmod(perm)
+	cerr := f.Close()
+	if err := errors.Join(werr, merr, cerr); err != nil {
 		return errors.Join(fmt.Errorf("copy %s to %s: %w", src, dst, err), root.Remove(dst))
 	}
 	return nil

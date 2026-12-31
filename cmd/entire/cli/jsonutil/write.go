@@ -103,11 +103,14 @@ func WriteFileAtomicIn(root *os.Root, name string, data []byte, perm fs.FileMode
 		_ = tmp.Close()
 		return fmt.Errorf("write temp for %s: %w", name, err)
 	}
+	// Use f.Chmod (fchmod) rather than parent.Chmod (fchmodat2), which
+	// Android's seccomp policy blocks with SIGSYS.
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod temp for %s: %w", name, err)
+	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp for %s: %w", name, err)
-	}
-	if err := parent.Chmod(tmpName, perm); err != nil {
-		return fmt.Errorf("chmod temp for %s: %w", name, err)
 	}
 	if err := parent.Rename(tmpName, leaf); err != nil {
 		return fmt.Errorf("rename temp to %s: %w", name, err)

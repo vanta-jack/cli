@@ -315,11 +315,13 @@ func copyIncludedFile(srcRoot, destRoot *os.Root, rel string) error {
 	if _, err := io.Copy(out, in); err != nil {
 		return err //nolint:wrapcheck // copy error is sufficient for caller context
 	}
+	// Use out.Chmod (fchmod) rather than destParent.Chmod (fchmodat2), which
+	// Android's seccomp policy blocks with SIGSYS.
+	if err := out.Chmod(srcInfo.Mode().Perm()); err != nil {
+		return err //nolint:wrapcheck // chmod error is sufficient for caller context
+	}
 	if err := out.Close(); err != nil {
 		return err //nolint:wrapcheck // close error is sufficient for caller context
-	}
-	if err := destParent.Chmod(destLeaf, srcInfo.Mode().Perm()); err != nil {
-		return err //nolint:wrapcheck // chmod error is sufficient for caller context
 	}
 	copied = true
 	return nil
